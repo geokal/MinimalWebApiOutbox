@@ -1,0 +1,22 @@
+@MinimalWebApiOutbox_HostAddress = http://localhost:5268
+
+### Upload Image for Resize
+# Sends an image to MinIO, enqueues a resize job, and returns a status URL
+
+# @name upload
+POST {{MinimalWebApiOutbox_HostAddress}}/api/images/resize
+Content-Type: multipart/form-data; boundary=----FormBoundary
+
+------FormBoundary
+Content-Disposition: form-data; name="file"; filename="photo.jpg"
+Content-Type: image/jpeg
+
+< ./photo.jpg
+------FormBoundary--
+
+### Check Image Job Status
+# Automatically uses the imageId from the upload response above
+GET {{MinimalWebApiOutbox_HostAddress}}/api/images/status/{{upload.response.body.id}}
+Accept: application/json
+
+###
