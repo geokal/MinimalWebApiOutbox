@@ -7,6 +7,8 @@ using MinimalWebApiOutbox.Messages;
 using MinimalWebApiOutbox.Consumers;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Amazon;
 using Amazon.S3;
 using Amazon.S3.Model;
 
@@ -17,8 +19,31 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddOpenApi();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
-// Configure Entity Framework
+// Health checks
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Host=localhost;Database=imagedb;Username=postgres;Password=mysecretpassword";
+var rabbitMqUri = builder.Configuration.GetConnectionString("RabbitMq") ?? "amqp://guest:guest@localhost:5672";
+var minioUrl = builder.Configuration["Minio:ServiceUrl"] ?? "http://localhost:9000";
+var minioAccessKey = builder.Configuration["Minio:AccessKey"] ?? "minioadmin";
+var minioSecretKey = builder.Configuration["Minio:SecretKey"] ?? "minioadmin";
+builder.Services.AddHealthChecks()
+    .AddNpgSql(_ => connectionString)
+    .AddRabbitMQ(sp =>
+    {
+        var factory = new RabbitMQ.Client.ConnectionFactory { Uri = new Uri(rabbitMqUri) };
+        return factory.CreateConnectionAsync().GetAwaiter().GetResult();
+    })
+    .AddS3(options =>
+    {
+        options.BucketName = "my-image-bucket";
+        options.S3Config = new AmazonS3Config
+        {
+            ServiceURL = minioUrl,
+            ForcePathStyle = true
+        };
+        options.Credentials = new Amazon.Runtime.BasicAWSCredentials(minioAccessKey, minioSecretKey);
+    });
+
+// Configure Entity Framework
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
 
@@ -88,6 +113,26 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+// Health check endpoint
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    ResponseWriter = async (ctx, report) =>
+    {
+        ctx.Response.ContentType = "application/json";
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            status = report.Status.ToString(),
+            checks = report.Entries.Select(e => new
+            {
+                name = e.Key,
+                status = e.Value.Status.ToString(),
+                duration = e.Value.Duration.TotalMilliseconds
+            })
+        });
+        await ctx.Response.WriteAsync(json);
+    }
+});
 
 using (var scope = app.Services.CreateScope())
 {
