@@ -260,3 +260,39 @@ docker-compose up -d
 # Stop infrastructure
 docker-compose down
 ```
+
+## Design Decisions
+
+### Why MassTransit + RabbitMQ over a Channel + BackgroundService?
+A `Channel<ResizeImageCommand>` + `BackgroundService` would be simpler — no RabbitMQ, no outbox tables, no extra container. But the trade-offs are significant:
+
+| Concern | Channel + BgService | MassTransit + Outbox (current) |
+|---|---|---|
+| Crash recovery | ❌ All in-flight messages lost on process kill | ✅ Outbox persists, redelivers on restart |
+| Multi-instance scaling | ❌ Single process only | ✅ Multiple instances consume from same queue |
+| Retry with backoff | ❌ Must implement manually | ✅ Built-in `UseMessageRetry` with exponential |
+| Dead-letter queue | ❌ Failed items pile up in memory | ✅ Configurable DLQ via RabbitMQ |
+| Observability | ❌ No built-in tooling | ✅ OpenTelemetry + Aspire Dashboard traces |
+
+**Bottom line**: Channel is adequate for single-instance demos where message loss is acceptable. The current stack is warranted when durability, scale, or observability matter.
+
+### Why the outbox pattern instead of dual writes?
+Without an outbox, you'd write to PostgreSQL and publish to RabbitMQ in two separate operations. If the publish fails after the DB write succeeds, you have an orphaned job that never processes. The outbox stores the message in the same SQL transaction as the job, then a background process delivers it reliably.
+
+### Why SkiaSharp over ImageSharp?
+ImageSharp requires a paid license for commercial use (starting at $1,450/year). SkiaSharp is MIT-licensed, cross-platform, and maintained by the .NET Foundation. Both have comparable APIs and performance for basic resize operations.
+
+### Why MinIO instead of a real S3 bucket?
+MinIO is S3-compatible, runs in Docker, and needs no AWS account. The code uses the AWS SDK (`AWSSDK.S3`) throughout — swapping to AWS S3 is a single config change (`ServiceUrl`, credentials). No code changes needed.
+
+### Why fixed-window rate limiting over sliding window or token bucket?
+Fixed-window is the simplest policy with the least memory overhead. 10 req/min on uploads gives legitimate users enough throughput while preventing abuse. The status endpoint gets 60 req/min for polling. These limits are coarse guards — tune via `Program.cs` if needed.
+
+### Why console + OTLP OpenTelemetry exporters?
+The console exporter gives instant feedback in the terminal during development. The OTLP exporter sends to the Aspire Dashboard for rich trace visualization. Both run simultaneously — no config switching needed. In production you'd swap the console exporter for a production-grade backend (Honeycomb, Datadog, Grafana Tempo, etc.).
+
+### Why separate Endpoints folder instead of inline routes?
+Inline routes in `Program.cs` work fine for a dozen endpoints. Beyond that, a dedicated `Endpoints/` folder with extension methods keeps `Program.cs` readable and allows per-endpoint unit testing via `IEndpointRouteBuilder`.
+
+### Why IDbContextFactory in the consumer but direct DbContext in endpoints?
+MassTransit consumers run on background threads outside an HTTP request scope. `IDbContextFactory` creates scoped contexts manually, preventing captive dependency issues. Endpoints run within an HTTP scope, so direct `AppDbContext` injection is correct (scoped lifetime matches the request).
