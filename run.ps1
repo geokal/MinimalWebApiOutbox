@@ -22,5 +22,9 @@ Get-Content $envFile | ForEach-Object {
 [Environment]::SetEnvironmentVariable("Minio__AccessKey", $vars['MINIO_ROOT_USER'])
 [Environment]::SetEnvironmentVariable("Minio__SecretKey", $vars['MINIO_ROOT_PASSWORD'])
 
+# OpenTelemetry — export traces to Aspire Dashboard (start with: docker compose up -d)
+[Environment]::SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317")
+[Environment]::SetEnvironmentVariable("OTEL_SERVICE_NAME", "MinimalWebApiOutbox")
+
 Write-Host "Starting MinimalWebApiOutbox..." -ForegroundColor Green
 dotnet run --project $PSScriptRoot

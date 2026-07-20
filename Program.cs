@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.RateLimiting;
 using MinimalWebApiOutbox.Data;
 using MinimalWebApiOutbox.Handlers;
 using MinimalWebApiOutbox.Models;
@@ -8,6 +9,8 @@ using MinimalWebApiOutbox.Consumers;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using OpenTelemetry;
+using OpenTelemetry.Trace;
 using Amazon;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -18,6 +21,17 @@ var builder = WebApplication.CreateBuilder(args);
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
+
+// OpenTelemetry — tracing end-to-end across HTTP → outbox → consumer
+// Configure OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 to send traces to Aspire Dashboard
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing =>
+    {
+        tracing.AddAspNetCoreInstrumentation();
+        tracing.AddSource("MassTransit");
+        tracing.AddConsoleExporter();
+        tracing.AddOtlpExporter();
+    });
 
 // Health checks
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection") ?? "Host=localhost;Database=imagedb;Username=postgres;Password=mysecretpassword";
@@ -102,10 +116,37 @@ builder.Services.AddMassTransit(x =>
 // Register the MinIO bucket initializer as a hosted service
 builder.Services.AddHostedService<MinioInitializer>();
 
+// Rate limiting
+var uploadPolicy = new FixedWindowRateLimiterOptions
+{
+    PermitLimit = 10,
+    Window = TimeSpan.FromMinutes(1),
+    QueueLimit = 0
+};
+
+var statusPolicy = new FixedWindowRateLimiterOptions
+{
+    PermitLimit = 60,
+    Window = TimeSpan.FromMinutes(1),
+    QueueLimit = 0
+};
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("upload", context => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => uploadPolicy));
+    options.AddPolicy("status", context => RateLimitPartition.GetFixedWindowLimiter(
+        partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        factory: _ => statusPolicy));
+});
+
 var app = builder.Build();
 
 // Configure the HTTP request pipeline.
 app.UseExceptionHandler();
+app.UseRateLimiter();
 
 if (app.Environment.IsDevelopment())
 {

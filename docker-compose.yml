@@ -25,3 +25,11 @@ services:
     ports:
       - "9000:9000" # S3 API port
       - "9001:9001" # Web Dashboard port
+
+  aspire-dashboard:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:latest
+    environment:
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+    ports:
+      - "18888:18888" # Browser UI
+      - "4317:18889"  # OTLP gRPC endpoint (standard OTLP port → container 18889)
