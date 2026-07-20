@@ -24,6 +24,13 @@ public class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logger) : IE
         };
 
         // Adjust response codes cleanly depending on what broke
+        if (exception is OperationCanceledException)
+        {
+            // Client disconnected — not a server error
+            httpContext.Response.StatusCode = 499; // Client Closed Request
+            return true;
+        }
+        
         if (exception is AmazonS3Exception || exception is HttpRequestException)
         {
             problemDetails.Status = StatusCodes.Status503ServiceUnavailable;
