@@ -83,7 +83,7 @@ public static class ImageEndpoints
         // 2. ENDPOINT: Client Polling for MinIO Pre-signed Download Links
         app.MapGet("/api/images/status/{id:guid}", async (Guid id, AppDbContext dbContext, IAmazonS3 minioClient, IConfiguration config) =>
             {
-                var job = await dbContext.Images.FindAsync(new object[] { id }, CancellationToken.None);
+                var job = await dbContext.Images.FindAsync([id], CancellationToken.None);
                 if (job == null) return Results.NotFound();
 
                 if (job.Status == "Completed" && !string.IsNullOrEmpty(job.ResizedS3Key))
