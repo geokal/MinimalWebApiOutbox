@@ -14,6 +14,7 @@ using OpenTelemetry.Trace;
 using Amazon;
 using Amazon.S3;
 using Amazon.S3.Model;
+using MinimalWebApiOutbox.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
 
