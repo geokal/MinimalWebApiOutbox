@@ -1,19 +1,11 @@
-using System;
-using System.IO;
 using System.Threading.RateLimiting;
 using MinimalWebApiOutbox.Data;
 using MinimalWebApiOutbox.Handlers;
-using MinimalWebApiOutbox.Models;
-using MinimalWebApiOutbox.Messages;
 using MinimalWebApiOutbox.Consumers;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-using OpenTelemetry;
 using OpenTelemetry.Trace;
-using Amazon;
 using Amazon.S3;
-using Amazon.S3.Model;
 using MinimalWebApiOutbox.Endpoints;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -40,13 +32,18 @@ var rabbitMqUri = builder.Configuration.GetConnectionString("RabbitMq") ?? "amqp
 var minioUrl = builder.Configuration["Minio:ServiceUrl"] ?? "http://localhost:9000";
 var minioAccessKey = builder.Configuration["Minio:AccessKey"] ?? "minioadmin";
 var minioSecretKey = builder.Configuration["Minio:SecretKey"] ?? "minioadmin";
+// Single, long-lived RabbitMQ connection reused by the health check. The DI
+// container owns and disposes it on shutdown, so /health no longer opens (and
+// leaks) a fresh connection on every call.
+builder.Services.AddSingleton(_ =>
+{
+    var factory = new RabbitMQ.Client.ConnectionFactory { Uri = new Uri(rabbitMqUri) };
+    return factory.CreateConnectionAsync().GetAwaiter().GetResult();
+});
+
 builder.Services.AddHealthChecks()
     .AddNpgSql(_ => connectionString)
-    .AddRabbitMQ(sp =>
-    {
-        var factory = new RabbitMQ.Client.ConnectionFactory { Uri = new Uri(rabbitMqUri) };
-        return factory.CreateConnectionAsync().GetAwaiter().GetResult();
-    })
+    .AddRabbitMQ(sp => sp.GetRequiredService<RabbitMQ.Client.IConnection>())
     .AddS3(options =>
     {
         options.BucketName = "my-image-bucket";
@@ -63,18 +60,15 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 // Configure MinIO/S3 client
-builder.Services.AddSingleton<IAmazonS3>(sp =>
+builder.Services.AddSingleton<IAmazonS3>(_ =>
 {
     var config = new AmazonS3Config
     {
-        ServiceURL = builder.Configuration["Minio:ServiceUrl"] ?? "http://localhost:9000",
+        ServiceURL = minioUrl,
         ForcePathStyle = true // MinIO requires path-style URLs
     };
-    
-    var accessKey = builder.Configuration["Minio:AccessKey"] ?? "minioadmin";
-    var secretKey = builder.Configuration["Minio:SecretKey"] ?? "minioadmin";
-    
-    return new AmazonS3Client(accessKey, secretKey, config);
+
+    return new AmazonS3Client(minioAccessKey, minioSecretKey, config);
 });
 
 // Configure MassTransit

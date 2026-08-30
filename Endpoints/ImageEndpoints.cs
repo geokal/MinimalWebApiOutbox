@@ -90,7 +90,7 @@ public static class ImageEndpoints
                 {
                     var expiryMinutes = config.GetValue<int>("Minio:PreSignedUrlExpiryMinutes", 30);
                     // Generates a direct temporary download URL from your MinIO server
-                    var downloadUrl = minioClient.GetPreSignedURL(new GetPreSignedUrlRequest
+                    var downloadUrl = await minioClient.GetPreSignedURLAsync(new GetPreSignedUrlRequest
                     {
                         BucketName = bucketName,
                         Key = job.ResizedS3Key,
